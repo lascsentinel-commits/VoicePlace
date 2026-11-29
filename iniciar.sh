@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Iniciar VoicePlace en puerto 8095
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=8095
+export PORT="${PORT:-8095}"
 
 echo "=========================================================="
 echo "🎙️  Iniciando VoicePlace · Celular & Laptop"

@@ -11,3 +11,12 @@ venv/
 .python/
 compiled/
 credentials/
+# Security hygiene
+.env.*
+!.env.example
+.backups/
+**/.backups/
+*.bak*
+*.pyc
+__pycache__/
+*.sqlite*

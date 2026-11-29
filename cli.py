@@ -8,10 +8,18 @@ calculando la duración en minutos y segundos.
 import sys
 import json
 import argparse
+import urllib.parse
 import urllib.request
 import urllib.error
 
 DEFAULT_URL = "http://localhost:8095"
+
+
+def validate_server_url(url: str) -> str:
+    parsed = urllib.parse.urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"URL de servidor no permitida: {url!r}")
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
 
 def main():
     parser = argparse.ArgumentParser(description="di-mobile: TTS Edge para celular y laptop")
@@ -38,22 +46,28 @@ def main():
         "target": args.target
     }).encode("utf-8")
 
-    req = urllib.request.Request(
-        f"{args.server}/api/speak",
+    try:
+        server_url = validate_server_url(args.server)
+    except ValueError as err:
+        print(f"Error: {err}")
+        sys.exit(1)
+
+    req = urllib.request.Request(  # noqa: S310 - esquema validado en validate_server_url
+        f"{server_url}/api/speak",
         data=payload,
-        headers={"Content-Type": "application/json"}
+        headers={"Content-Type": "application/json"},
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:  # nosec B310 - scheme validated
             data = json.loads(resp.read().decode())
             print(f"🎙️ VoicePlace [{data.get('target', 'device')}]:")
             print(f"   ⏱️ Duración: {data.get('formatted_duration')} ({data.get('duration_seconds', data.get('estimated_seconds'))}s)")
             print(f"   🗣️ Voz: {data.get('voice')} | Velocidad: {data.get('speed')}x")
             if data.get("audio_url"):
-                print(f"   🔊 URL Audio: {args.server}{data.get('audio_url')}")
+                print(f"   🔊 URL Audio: {server_url}{data.get('audio_url')}")
     except urllib.error.URLError as e:
-        print(f"Error conectando a VoicePlace ({args.server}): {e}")
+        print(f"Error conectando a VoicePlace ({server_url}): {e}")
         sys.exit(1)
 
 if __name__ == "__main__":

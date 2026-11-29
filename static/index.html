@@ -794,7 +794,10 @@
         audioEl.pause();
         const banner = document.getElementById("audio-unlock-banner");
         banner.className = "sync-pill unlocked";
-        document.getElementById("unlock-text").innerHTML = "🟢 <b>Celular listo y conectado</b>: reproducirá en vivo audios de la laptop";
+        const unlockEl = document.getElementById("unlock-text");
+        const bold = document.createElement("b");
+        bold.textContent = "Celular listo y conectado";
+        unlockEl.replaceChildren("🟢 ", bold, ": reproducirá en vivo audios de la laptop");
         showToast("🔊 Audio habilitado en este dispositivo");
     }
 
@@ -915,23 +918,57 @@
             const res = await fetch("/api/history?limit=25");
             const items = await res.json();
             if (!items.length) {
-                feed.innerHTML = `<div style="color:var(--text-muted); font-size:0.8rem; text-align:center; padding:12px;">Aún no hay audios generados. Escribe algo arriba y pulsa Enviar.</div>`;
+                const emptyDiv = document.createElement("div");
+                emptyDiv.style.cssText = "color:var(--text-muted); font-size:0.8rem; text-align:center; padding:12px;";
+                emptyDiv.textContent = "Aún no hay audios generados. Escribe algo arriba y pulsa Enviar.";
+                feed.replaceChildren(emptyDiv);
                 return;
             }
-            feed.innerHTML = items.map(item => `
-                <div class="history-card ${CURRENT_AUDIO_ID === item.id ? 'playing-now' : ''}" id="hist-${item.id}">
-                    <div class="history-header">
-                        <span>${escapeHtml(item.fecha_hora)} · ${escapeHtml(item.origen === 'laptop' ? '💻 Laptop' : '📱 Celular')}</span>
-                        <span class="history-meta-pill">⏱️ ${escapeHtml(item.duracion_formateada)} (${item.duracion_segundos}s)</span>
-                    </div>
-                    <div class="history-text">${escapeHtml(item.texto)}</div>
-                    <div class="history-actions">
-                        <button type="button" class="btn-sm btn-sky" onclick="playAudioById('${item.id}')">▶️ Reproducir</button>
-                        <button type="button" class="btn-sm" onclick="openDedicatedPlayer('${item.id}')">🔍 Ventana dedicada</button>
-                        <a class="btn btn-sm" href="${item.audio_url}" download="voice_${item.id}.mp3">⬇️ MP3</a>
-                    </div>
-                </div>
-            `).join("");
+            const frag = document.createDocumentFragment();
+            items.forEach(item => {
+                const card = document.createElement("div");
+                card.className = `history-card ${CURRENT_AUDIO_ID === item.id ? 'playing-now' : ''}`;
+                card.id = `hist-${String(item.id || '')}`;
+
+                const hdr = document.createElement("div");
+                hdr.className = "history-header";
+                const s1 = document.createElement("span");
+                s1.textContent = `${item.fecha_hora || ''} · ${item.origen === 'laptop' ? '💻 Laptop' : '📱 Celular'}`;
+                const s2 = document.createElement("span");
+                s2.className = "history-meta-pill";
+                s2.textContent = `⏱️ ${item.duracion_formateada || ''} (${Number(item.duracion_segundos) || 0}s)`;
+                hdr.append(s1, s2);
+
+                const txt = document.createElement("div");
+                txt.className = "history-text";
+                txt.textContent = item.texto || "";
+
+                const act = document.createElement("div");
+                act.className = "history-actions";
+                const bPlay = document.createElement("button");
+                bPlay.type = "button";
+                bPlay.className = "btn-sm btn-sky";
+                bPlay.textContent = "▶️ Reproducir";
+                bPlay.addEventListener("click", () => playAudioById(item.id));
+
+                const bWin = document.createElement("button");
+                bWin.type = "button";
+                bWin.className = "btn-sm";
+                bWin.textContent = "🔍 Ventana dedicada";
+                bWin.addEventListener("click", () => openDedicatedPlayer(item.id));
+
+                const safeAudioUrl = (typeof item.audio_url === "string" && item.audio_url.startsWith("/api/audio/")) ? item.audio_url : "#";
+                const aDl = document.createElement("a");
+                aDl.className = "btn btn-sm";
+                aDl.href = safeAudioUrl;
+                aDl.download = `voice_${String(item.id || "audio").replace(/[^A-Za-z0-9_-]/g, "")}.mp3`;
+                aDl.textContent = "⬇️ MP3";
+
+                act.append(bPlay, bWin, aDl);
+                card.append(hdr, txt, act);
+                frag.appendChild(card);
+            });
+            feed.replaceChildren(frag);
         } catch (e) {}
     }
 
@@ -948,7 +985,13 @@
 
     function renderVoices(voices) {
         const sel = document.getElementById("voice-select");
-        sel.innerHTML = voices.map(v => `<option value="${v.id}">${v.label}</option>`).join("");
+        const opts = voices.map(v => {
+            const opt = document.createElement("option");
+            opt.value = v.id;
+            opt.textContent = v.label;
+            return opt;
+        });
+        sel.replaceChildren(...opts);
     }
 
     function filterVoices() {

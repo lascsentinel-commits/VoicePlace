@@ -9,6 +9,7 @@ Puerto: 8095
 import asyncio
 import base64
 import glob
+import html
 import io
 import json
 import os
@@ -65,13 +66,27 @@ def init_db():
 init_db()
 
 app = FastAPI(title="VoicePlace API", version="2.0.0")
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("VOICEPLACE_ALLOWED_ORIGINS", "http://127.0.0.1:8095,http://localhost:8095").split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 PAISES_NOMBRES = {
     'AE': 'Emiratos Árabes Unidos', 'AF': 'Afganistán', 'AL': 'Albania', 'AR': 'Argentina',
@@ -334,8 +349,8 @@ async def speak(req: SpeakRequest):
         await communicate.save(str(output_mp3))
     except Exception:
         edge_bin = shutil.which("edge-tts") or "/home/dhamit/.local/bin/edge-tts"
-        cmd = f'{edge_bin} --voice "{voice}" --rate="{rate_arg}" --text "{text}" --write-media "{output_mp3}"'
-        proc = subprocess.run(cmd, shell=True, capture_output=True, timeout=35)
+        cmd = [edge_bin, "--voice", voice, f"--rate={rate_arg}", "--text", text, "--write-media", str(output_mp3)]
+        proc = subprocess.run(cmd, shell=False, capture_output=True, timeout=35)
         if proc.returncode != 0 or not output_mp3.exists():
             raise HTTPException(status_code=500, detail=f"Fallo de síntesis: {proc.stderr.decode()}")
 
@@ -397,10 +412,17 @@ async def speak(req: SpeakRequest):
         "message": "Audio generado y transmitido a todos los dispositivos"
     }
 
+SAFE_AUDIO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+
+
 @app.get("/api/audio/{filename}")
 def get_audio(filename: str):
-    file_path = AUDIO_CACHE_DIR / filename
-    if not file_path.exists():
+    if not SAFE_AUDIO_NAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=400, detail="Nombre de audio inválido.")
+    file_path = (AUDIO_CACHE_DIR / filename).resolve()
+    if not file_path.is_relative_to(AUDIO_CACHE_DIR.resolve()):
+        raise HTTPException(status_code=403, detail="Ruta de audio fuera de directorio permitido.")
+    if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Audio no encontrado.")
     return FileResponse(file_path, media_type="audio/mpeg", headers={"Accept-Ranges": "bytes"})
 
@@ -418,15 +440,18 @@ def player_page(audio_id: str):
         return HTMLResponse("<h1>Audio no encontrado o expirado</h1>", status_code=404)
 
     item = dict(row)
-    audio_url = f"/api/audio/{item['archivo_mp3']}"
-    texto_esc = item["texto"].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', '&quot;')
+    safe_file = html.escape(str(item.get("archivo_mp3", "")))
+    audio_url = f"/api/audio/{safe_file}"
+    texto_esc = html.escape(str(item.get("texto", "")))
+    voz_esc = html.escape(str(item.get("voz_label", "")))
+    dur_esc = html.escape(str(item.get("duracion_formateada", "")))
 
-    html = f"""<!DOCTYPE html>
+    html_doc = f"""<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VoicePlace · {item['voz_label']} ({item['duracion_formateada']})</title>
+    <title>VoicePlace · {voz_esc} ({dur_esc})</title>
     <meta name="theme-color" content="#090D16">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -555,15 +580,15 @@ def player_page(audio_id: str):
 <body>
 <div class="player-modal">
     <div class="top-row">
-        <span class="tag-pill">{item['voz_label']} · {item['velocidad']}x</span>
-        <span class="dur-badge">⏱️ {item['duracion_formateada']} ({item['duracion_segundos']}s)</span>
+        <span class="tag-pill">{voz_esc} · {html.escape(str(item.get('velocidad', '1.0')))}x</span>
+        <span class="dur-badge">⏱️ {dur_esc} ({html.escape(str(item.get('duracion_segundos', '0')))}s)</span>
     </div>
     <div class="text-box">{texto_esc}</div>
     <canvas id="wave"></canvas>
     <audio id="player" controls autoplay src="{audio_url}"></audio>
     <div class="controls-row">
         <button type="button" class="btn-sky" onclick="replayAudio()">↻ Repetir (Replay)</button>
-        <a class="btn-link btn-emerald" href="{audio_url}" download="voiceplace_{item['id']}.mp3">⬇️ Descargar MP3</a>
+        <a class="btn-link btn-emerald" href="{audio_url}" download="voiceplace_{html.escape(str(item.get('id', 'audio')))}.mp3">⬇️ Descargar MP3</a>
     </div>
     <div style="display:flex; justify-content:space-between; align-items:center;">
         <a class="btn-link" href="/" style="font-size:0.78rem;">← Volver a VoicePlace</a>
@@ -613,7 +638,7 @@ def player_page(audio_id: str):
 </body>
 </html>
 """
-    return HTMLResponse(html)
+    return HTMLResponse(html_doc)
 
 @app.get("/manifest.json")
 def get_manifest():
@@ -651,12 +676,14 @@ def index():
 
 if __name__ == "__main__":
     import uvicorn
+    bind_host = os.environ.get("VOICEPLACE_HOST", "127.0.0.1")
+    bind_port = int(os.environ.get("PORT", "8095"))
     lan_ip, ts_ip = obtener_ips()
     print("=" * 64)
-    print("🎙️ VoicePlace v2.0 · Servidor Activo (Sincronización en Vivo)")
-    print(f"👉 Celular / Red Local (Wi-Fi): http://{lan_ip}:8095")
+    print(f"🎙️ VoicePlace v2.0 · Servidor Activo ({bind_host}:{bind_port})")
+    print(f"👉 Celular / Red Local (Wi-Fi): http://{lan_ip}:{bind_port}")
     if ts_ip:
-        print(f"👉 Celular / Tailscale (Desde cualquier lugar): http://{ts_ip}:8095")
-    print("👉 Laptop local: http://localhost:8095")
+        print(f"👉 Celular / Tailscale (Desde cualquier lugar): http://{ts_ip}:{bind_port}")
+    print(f"👉 Laptop local: http://localhost:{bind_port}")
     print("=" * 64)
-    uvicorn.run("app:app", host="0.0.0.0", port=8095, reload=False)
+    uvicorn.run("app:app", host=bind_host, port=bind_port, reload=False)
